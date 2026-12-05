@@ -4067,7 +4067,42 @@ function switchTab(tab) {
   // Circulars tab now hosts the new Circulars & Representatives page (it loads its own data).
   if (tab === 'home') { loadHomeCircular(); startHomeClock(); }
   if (tab === 'grievances') { prefillGrievanceForm(); }
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  autoScrollToTab(tab);
+}
+
+// ── Auto-scroll DOWN to the opened tab's content ─────────────────
+// Every tab (Home, Benefits, Circulars, Grievances, Representatives) glides
+// down to its own content when opened, instead of snapping back to the top.
+var _autoScrollToken = 0;
+function autoScrollToTab(tab) {
+  var targetId = ({
+    home: 'home-panel',
+    benefits: 'allow-embed',
+    circulars: 'circ-embed',
+    representatives: 'circ-embed',
+    grievances: 'grievances-panel'
+  })[tab];
+  var token = ++_autoScrollToken;
+  if (window.__idleReset) window.__idleReset();
+  var userMoved = false;
+  var stop = function () { userMoved = true; };
+  window.addEventListener('wheel', stop, { passive: true, once: true });
+  window.addEventListener('touchstart', stop, { passive: true, once: true });
+  window.addEventListener('keydown', stop, { once: true });
+
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function go(smooth) {
+    if (token !== _autoScrollToken || userMoved) return;
+    var el = document.getElementById(targetId);
+    if (!el || el.offsetParent === null && getComputedStyle(el).position !== 'fixed') return;
+    var y = el.getBoundingClientRect().top + (window.pageYOffset || 0);
+    window.scrollTo({ top: Math.max(0, Math.round(y)), behavior: (smooth && !reduce) ? 'smooth' : 'auto' });
+  }
+  // Start once the new panel has been laid out, then re-align after the
+  // panel animation / embedded page sizing has settled.
+  requestAnimationFrame(function () { go(true); });
+  setTimeout(function () { go(true); }, 450);
+  setTimeout(function () { go(false); }, 900);
 }
 
 // ── Grievance submission ─────────────────────────────────────────
@@ -5245,5 +5280,77 @@ document.addEventListener('pointermove',function(e){
 },{passive:true});
 document.addEventListener('pointerout',function(e){if(!e.relatedTarget)document.querySelectorAll('.cm-tiltable').forEach(function(o){o.style.transform='';o.classList.remove('cm-tiltable');});});
 })();
-</script></body>
+</script>
+<script>
+/* ── IDLE AUTO-SCROLL ─────────────────────────────────────────────
+   If nothing is touched for more than 2 seconds, the current tab scrolls
+   down on its own (page first, then inside the embedded Benefits /
+   Circulars / Representatives pages). Any touch, click, wheel or key
+   press pauses it and the 2-second idle timer starts again. */
+(function(){
+  var IDLE_MS = 2000, SPEED = 45;           // px per second
+  var timer = null, raf = null, last = 0, acc = 0;
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function appVisible(){
+    var tb = document.getElementById('tab-bar');
+    return !!(tb && tb.classList.contains('visible'));
+  }
+  function frameDoc(){
+    var tab = document.body.getAttribute('data-tab');
+    var id = tab === 'benefits' ? 'allow-frame' : (tab === 'circulars' || tab === 'representatives') ? 'circ-frame' : null;
+    var fr = id && document.getElementById(id);
+    try { return fr && fr.contentDocument && fr.contentDocument.scrollingElement ? fr.contentDocument.scrollingElement : null; } catch(e){ return null; }
+  }
+  function canScroll(el){ return el && el.scrollTop + el.clientHeight < el.scrollHeight - 2; }
+
+  function step(t){
+    raf = null;
+    if (!appVisible()) { schedule(); return; }
+    var dt = last ? Math.min(100, t - last) : 16; last = t;
+    acc += SPEED * dt / 1000;
+    if (acc >= 1) {
+      var px = Math.floor(acc); acc -= px;
+      var inner = frameDoc(), page = document.scrollingElement || document.documentElement;
+      if (canScroll(page) && !(inner && canScroll(inner) && embedAtTop())) page.scrollTop += px;
+      else if (canScroll(inner)) inner.scrollTop += px;
+      else { return; }                      // reached the bottom: stop until next interaction / tab change
+    }
+    raf = requestAnimationFrame(step);
+  }
+  function embedAtTop(){
+    var tab = document.body.getAttribute('data-tab');
+    var w = document.getElementById(tab === 'benefits' ? 'allow-embed' : 'circ-embed');
+    return !!w && w.getBoundingClientRect().top <= 4;
+  }
+  function stop(){ if (raf) cancelAnimationFrame(raf); raf = null; last = 0; acc = 0; }
+  function schedule(){
+    clearTimeout(timer);
+    timer = setTimeout(function(){
+      if (reduce || !appVisible() || raf) { if (!reduce) schedule(); return; }
+      raf = requestAnimationFrame(step);
+    }, IDLE_MS);
+  }
+  function activity(){ stop(); schedule(); }
+
+  window.__idleReset = activity;
+  ['wheel','touchstart','touchmove','mousedown','pointerdown','keydown'].forEach(function(ev){
+    window.addEventListener(ev, activity, {passive:true, capture:true});
+  });
+  // Same listeners inside the embedded pages (they are same-origin srcdoc iframes)
+  function hookFrame(fr){
+    try {
+      var d = fr.contentDocument; if (!d || d.__idleHooked) return; d.__idleHooked = true;
+      ['wheel','touchstart','touchmove','mousedown','pointerdown','keydown'].forEach(function(ev){
+        d.addEventListener(ev, activity, {passive:true, capture:true});
+      });
+    } catch(e){}
+  }
+  setInterval(function(){
+    ['allow-frame','circ-frame'].forEach(function(id){ var f = document.getElementById(id); if (f) hookFrame(f); });
+  }, 1000);
+  schedule();
+})();
+</script>
+</body>
 </html>
